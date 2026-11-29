@@ -36,6 +36,8 @@ Aucune donnée de la session n'est publiée. Le mot de passe VNC n'apparaît jam
 4. Appuyer sur **Lancer Bambu Studio** : l'affichage s'ouvre en paysage.
 5. Refuser l'installation du « plug-in réseau » proposé par Bambu Studio : il n'existe qu'en x86-64.
 
+**Mises à jour** : depuis la v0.5.2, les APK sont signés avec une clé de débogage fixe (`app/debug.keystore`). On peut donc installer une nouvelle version par-dessus l'ancienne sans perdre Ubuntu ni Bambu Studio. Les versions 0.5.0 et 0.5.1 avaient une clé aléatoire : il faut les désinstaller une fois.
+
 L'installation reprend où elle s'était arrêtée si elle est interrompue. Chaque étape est marquée ✅ dans l'écran **État**.
 
 ### Utilisation

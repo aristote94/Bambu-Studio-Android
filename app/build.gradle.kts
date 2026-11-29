@@ -11,13 +11,28 @@ android {
         applicationId = "io.github.aristote94.bambumobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.1-alpha"
+        versionCode = 7
+        versionName = "0.5.2-alpha"
         // PRoot et Ubuntu ne sont fournis que pour ARM64.
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    signingConfigs {
+        // Clé de débogage FIXE versionnée (mot de passe public « android »). Sans elle, chaque build
+        // GitHub Actions signe avec une clé aléatoire et Android refuse la mise à jour par-dessus
+        // l'installation existante. À ne jamais utiliser pour une version publiée.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }

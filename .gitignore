@@ -8,3 +8,4 @@ local.properties
 # Générés par scripts/fetch-proot.sh (binaires tiers, non versionnés)
 app/src/main/jniLibs/
 app/src/main/assets/proot-versions.txt
+!app/debug.keystore
