@@ -113,10 +113,47 @@ class Proot(private val paths: RuntimePaths, private val settings: Settings) {
             "-b", "${paths.tmp.path}:/tmp",
             "-b", "${paths.home.path}:/root",
         )
+        // --link2symlink remplace les liens physiques (très utilisés par Flatpak/ostree) par des liens
+        // symboliques vers des chemins ABSOLUS de l'hôte (/data/data/<app>/files/home/...). On expose
+        // donc le dossier home aussi sous son chemin hôte réel, dans Ubuntu comme dans le bac à sable Bambu.
+        for (hostHome in identityHomePaths()) args += listOf("-b", "$hostHome:$hostHome")
         for (name in FAKE_PROC.keys) {
             if (!canRead(File("/proc/$name"))) args += listOf("-b", "${File(paths.fakeProc, name).path}:/proc/$name")
         }
         return args
+    }
+
+    /** Chemins hôtes du dossier home (/data/data/... et /data/user/0/... selon l'appareil). */
+    private fun identityHomePaths(): List<String> {
+        val result = LinkedHashSet<String>()
+        result.add(paths.home.absolutePath)
+        try { result.add(paths.home.canonicalPath) } catch (_: IOException) {}
+        val pkg = paths.files.parentFile?.name
+        if (pkg != null) {
+            for (base in listOf("/data/data/$pkg", "/data/user/0/$pkg")) {
+                val candidate = File("$base/files/home")
+                if (candidate.isDirectory) result.add(candidate.absolutePath)
+            }
+        }
+        return result.toList()
+    }
+
+    /** Décrit /usr/bin/env du runtime (diagnostic : fichier, lien et cible). */
+    fun describeRuntimeEnv(install: BambuInstall): String {
+        val env = File(install.runtime, "files/bin/env")
+        return try {
+            val p = env.toPath()
+            when {
+                java.nio.file.Files.isSymbolicLink(p) -> {
+                    val target = java.nio.file.Files.readSymbolicLink(p).toString()
+                    "lien -> $target (cible ${if (File(env.parentFile, target).exists() || File(target).exists()) "présente" else "ABSENTE"})"
+                }
+                env.isFile -> "fichier (${env.length()} o)"
+                else -> "ABSENT"
+            }
+        } catch (e: IOException) {
+            "illisible (${e.message})"
+        }
     }
 
     private fun guestEnv(vars: Map<String, String>): List<String> {

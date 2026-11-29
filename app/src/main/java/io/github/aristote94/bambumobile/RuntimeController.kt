@@ -204,11 +204,12 @@ object RuntimeController {
         val install = readBambuInstall() ?: throw IOException("paths.env invalide")
         if (install.gl == null) RuntimeLog.add("Attention : pilote Mesa Flatpak (GL.default) introuvable, l'affichage 3D risque d'échouer.")
 
+        RuntimeLog.add("Runtime /usr/bin/env : ${proot.describeRuntimeEnv(install)}")
         RuntimeLog.add("Démarrage de Bambu Studio (rendu logiciel llvmpipe)…")
         val process = proot.bambu(install).start()
         bambu = process
         pipe(process, "[bambu]")
-        watch(process, "Bambu Studio")
+        watch(process, "Bambu Studio", reportFailure = true)
         notifyState()
         displayUrl()?.let { notifyDisplay(it) }
     }
@@ -294,10 +295,15 @@ object RuntimeController {
         return t
     }
 
-    private fun watch(process: Process, label: String) {
+    private fun watch(process: Process, label: String, reportFailure: Boolean = false) {
+        val started = System.currentTimeMillis()
         val t = Thread({
             val code = try { process.waitFor() } catch (e: InterruptedException) { -1 }
             RuntimeLog.add("$label arrêté (code $code)")
+            if (reportFailure && code != 0 && !cancelRequested) {
+                val seconds = (System.currentTimeMillis() - started) / 1000
+                lastError = "$label s'est arrêté après $seconds s (code $code) — voir le journal [bambu]"
+            }
             notifyState()
         }, "bsa-watch")
         t.isDaemon = true
