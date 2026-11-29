@@ -2,120 +2,125 @@
 
 ![Android CI](https://github.com/aristote94/Bambu-Studio-Android/actions/workflows/android.yml/badge.svg)
 
-Projet expérimental indépendant visant à exécuter Bambu Studio localement sur Android ARM64, sans root, sans ordinateur distant et, à terme, sans application Linux externe. Non affilié à Bambu Lab.
+Projet expérimental indépendant : exécuter **Bambu Studio ARM64 localement sur Android**, sans root, sans ordinateur distant et sans application externe (ni Termux, ni Andronix, ni client VNC). Non affilié à Bambu Lab.
 
-> **v0.1.0 — prototype de diagnostic uniquement.** Le moteur Linux, le serveur graphique, le slicer et la communication imprimante ne sont pas encore intégrés. La compilation et les essais physiques doivent être validés.
+> **v0.5.0-alpha.** L'application installe toute seule Ubuntu, un bureau graphique et Bambu Studio, puis l'affiche dans l'app. Le code compile, mais **cette version n'a pas encore été testée sur un téléphone**. Les retours de test (journal de l'app) sont indispensables pour la suite.
 
-## Objectifs
-
-- Installation automatisée depuis une application Android.
-- Exécution locale de Bambu Studio ARM64.
-- Import de modèles 3D, tranchage et export des fichiers.
-- Compatibilité visée avec la Bambu Lab P2S.
-- Interface tactile et accélération graphique lorsque le matériel le permet.
-
-## État initial de la recherche
-
-Bambu Studio ARM64 a déjà démarré sous Ubuntu via Andronix. L'interface et MakerWorld ont été observés en fonctionnement. Le plug-in réseau téléchargé était x86-64 et incompatible avec le processus ARM64. Le tranchage et la communication P2S restent à valider. Ces observations concernent l'environnement externe, pas l'APK de ce dépôt.
-
-## Architecture cible
+## Fonctionnement
 
 ```mermaid
 flowchart TD
-    A[Android - Kotlin / Compose] --> B[Gestionnaire de runtime]
-    B --> C[PRoot - Ubuntu ARM64]
-    C --> D[Bambu Studio ARM64]
-    D --> E[X11 - Mesa / OpenGL]
-    E --> F[Affichage et entrées tactiles Android]
-    D --> G[Export local / réseau compatible]
-    G --> H[Bambu Lab P2S]
+    A[App Android - Kotlin] -->|ProcessBuilder| B[PRoot Termux arm64<br/>dans l'APK]
+    B --> C[Ubuntu 24.04 ARM64<br/>stockage privé]
+    C --> D[Xvnc :1 + Openbox + noVNC<br/>127.0.0.1:6080]
+    B --> E[Bac à sable Flatpak émulé par PRoot<br/>runtime GNOME + Mesa llvmpipe]
+    E --> F[Bambu Studio Flathub aarch64]
+    F -->|X11 /tmp/.X11-unix/X1| D
+    D -->|WebView noVNC| G[Écran tactile Android]
 ```
 
-PRoot fournit un environnement utilisateur Linux au-dessus du noyau Android ; il ne virtualise pas un noyau complet et ne constitue pas une frontière de sécurité. Les composants natifs Android devront être compatibles avec Bionic, tandis que les applications Ubuntu utilisent glibc.
+1. **PRoot** (build Android de Termux) est embarqué dans l'APK comme `libproot.so`. Android 10+ n'autorise `exec()` que depuis `nativeLibraryDir`, d'où ce nom.
+2. **Ubuntu Base 24.04 ARM64** est téléchargé depuis `cdimage.ubuntu.com`, vérifié avec `SHA256SUMS`, puis extrait par un extracteur tar sécurisé.
+3. Dans Ubuntu, apt installe **TigerVNC (Xvnc), noVNC, Openbox et Flatpak**.
+4. Flatpak télécharge **Bambu Studio aarch64 depuis Flathub**, aujourd'hui la seule distribution Linux ARM64 officielle.
+5. Flatpak ne peut pas lancer d'application sous PRoot (pas de bubblewrap). L'app reproduit donc le bac à sable avec PRoot : runtime GNOME sur `/usr`, application sur `/app`, pilote Mesa `GL.default` sur `/usr/lib/aarch64-linux-gnu/GL/default`.
+6. L'affichage X11 passe par Xvnc (mot de passe aléatoire à chaque session, socket Unix privé). Il est servi par noVNC sur `127.0.0.1` et affiché dans une WebView plein écran.
 
-## Version actuelle
+Aucune donnée de la session n'est publiée. Le mot de passe VNC n'apparaît jamais dans le journal.
 
-- [x] Initialisation Gradle et Android Studio.
-- [x] Interface Compose et diagnostic ABI, Android, RAM, stockage.
-- [x] Inventaire de présence des fichiers PRoot et Ubuntu (sans exécution).
-- [x] Workflow de compilation et lint.
-- [ ] Validation de la compilation et installation sur téléphone.
-- [ ] Validation du runtime Linux et des fonctionnalités du slicer.
+## Installation sur le téléphone
 
-## Installation et compilation
+1. Ouvrir [GitHub Actions](https://github.com/aristote94/Bambu-Studio-Android/actions), choisir la dernière exécution réussie de **Android debug APK** et télécharger l'artefact `bambu-studio-android-debug`.
+2. Extraire `app-debug.apk` et l'installer (autoriser temporairement l'installation depuis cette source).
+3. Ouvrir l'application, puis appuyer sur **Installer**. Restez en Wi-Fi et sur secteur : environ 1,5 Gio à télécharger, 3 à 4 Gio d'espace disque.
+4. Appuyer sur **Lancer Bambu Studio** : l'affichage s'ouvre en paysage.
+5. Refuser l'installation du « plug-in réseau » proposé par Bambu Studio : il n'existe qu'en x86-64.
 
-### APK de test
+L'installation reprend où elle s'était arrêtée si elle est interrompue. Chaque étape est marquée ✅ dans l'écran **État**.
 
-1. Ouvrir [GitHub Actions](https://github.com/aristote94/Bambu-Studio-Android/actions).
-2. Sélectionner une exécution réussie du workflow Android debug APK.
-3. Télécharger l'artefact `bambu-studio-android-debug`, extraire `app-debug.apk`.
-4. Installer l'APK sur le téléphone (autoriser temporairement l'installation depuis la source utilisée).
-5. Ouvrir l'application et relever les diagnostics.
+### Utilisation
 
-### Compilation locale
+- **Tactile** : un appui vaut un clic gauche, un appui long ou un appui à deux doigts un clic droit, le pincement zoome, et le glisser à deux doigts fait défiler. Le panneau latéral de noVNC (bord gauche) donne accès au clavier virtuel et aux touches spéciales.
+- **Importer un modèle** : bouton *Importer*. Le fichier apparaît dans Bambu Studio sous `/root/Imports`.
+- **Récupérer un résultat** : dans Bambu Studio, enregistrer le `.3mf` ou exporter le G-code dans `/root/Exports`, puis utiliser le bouton *Exporter un fichier vers le téléphone*.
+- **Résolution** : réglable (par défaut 1600x900). Une résolution plus basse est plus fluide.
+- **Terminal Ubuntu** : exécute une commande et affiche le résultat dans le journal (diagnostic).
 
-Prérequis : JDK 17, Gradle 8.9, Android SDK 35, Build Tools 35.0.0. Le wrapper Gradle n'est pas encore fourni.
+### Android 12 et plus : processus tués
+
+Android 12+ limite les processus enfants (« phantom processes ») et peut tuer Bambu Studio. Sur Android 14+, activer *Options pour les développeurs → Désactiver les restrictions des processus enfants*. Sur Android 12/12L, la commande adb suivante fait le même effet :
+
+```bash
+adb shell device_config set_sync_disabled_for_tests persistent
+adb shell device_config put activity_manager max_phantom_processes 2147483647
+```
+
+## Limites connues
+
+- **Rendu logiciel** (Mesa llvmpipe) : fonctionnel mais lent sur les vues 3D. L'accélération GPU (Turnip/VirGL) est une étape ultérieure.
+- **Envoi réseau à l'imprimante** : impossible via Bambu Studio sur ARM64, faute de plug-in réseau ARM64. Il faut passer par un export du fichier (carte SD, clé USB, ordinateur). Un envoi LAN natif depuis l'app est prévu.
+- **WebKit** (page d'accueil et MakerWorld dans Bambu Studio) tourne sans son bac à sable interne (`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`), car bubblewrap est indisponible sous PRoot.
+- PRoot n'est pas une frontière de sécurité : il ne fait qu'émuler un système de fichiers Linux.
+
+## Dépannage
+
+| Symptôme | Piste |
+|---|---|
+| « PRoot absent de l'APK » | APK compilé sans `scripts/fetch-proot.sh` ; utiliser l'APK de GitHub Actions |
+| Le test PRoot échoue | Cocher *Désactiver seccomp PRoot* dans Réglages, enregistrer, relancer |
+| Échec d'apt ou de Flatpak | Vérifier la connexion, puis *Reprendre l'installation* (les étapes réussies ne sont pas refaites) |
+| Écran noir dans l'affichage | Attendre (premier lancement lent), sinon *Arrêter* puis *Lancer*, et consulter le journal (`[bambu]`) |
+| Application tuée en arrière-plan | Voir la section Android 12+ ci-dessus, et désactiver l'optimisation de batterie pour l'app |
+
+Pour signaler un problème, utiliser **Copier** dans la carte Journal et coller le texte dans une [issue](https://github.com/aristote94/Bambu-Studio-Android/issues), après avoir vérifié qu'il ne contient rien de personnel.
+
+## Compilation
+
+Prérequis : JDK 17, Gradle 8.9, Android SDK 35, `curl` et `dpkg-deb` (pour récupérer PRoot).
 
 ```bash
 git clone https://github.com/aristote94/Bambu-Studio-Android.git
 cd Bambu-Studio-Android
+bash scripts/fetch-proot.sh          # place PRoot dans app/src/main/jniLibs/arm64-v8a
 gradle :app:assembleDebug :app:lintDebug
 ```
 
-APK : `app/build/outputs/apk/debug/app-debug.apk`. Le projet peut aussi être ouvert dans Android Studio avec une distribution Gradle compatible.
+APK : `app/build/outputs/apk/debug/app-debug.apk`. L'application n'a aucune dépendance Maven en dehors du plugin Android et de Kotlin. L'interface est faite en vues Android natives.
 
-## Stack technique
+### Organisation du code
 
-| Élément | Choix actuel ou cible |
+| Fichier | Rôle |
 |---|---|
-| Android | Kotlin 2.0.21, Compose, Material 3 |
-| Build | AGP 8.7.3, Gradle 8.9, Java 17 |
-| SDK | min 26, cible 35 |
-| Runtime natif | NDK et PRoot ARM64 (à intégrer) |
-| Distribution | Ubuntu ARM64 (version à sélectionner et figer) |
-| Graphisme | X11, Mesa, rendu logiciel puis GPU |
-| Slicer | Bambu Studio ARM64 |
-| CI | GitHub Actions |
+| `MainActivity.kt` | Écran principal : état, actions, fichiers, terminal, réglages, diagnostic, journal |
+| `ViewerActivity.kt` | WebView plein écran sur noVNC local |
+| `RuntimeService.kt` | Service au premier plan (installation longue, exécution en arrière-plan) |
+| `RuntimeController.kt` | Orchestration : installation, démarrage Xvnc/noVNC, lancement et arrêt de Bambu Studio |
+| `Proot.kt` | Construction des commandes PRoot (Ubuntu et bac à sable Flatpak) |
+| `RootfsInstaller.kt`, `Downloader.kt`, `TarGzExtractor.kt` | Téléchargement vérifié et extraction sûre du rootfs |
+| `assets/linux/*.sh` | Scripts exécutés dans Ubuntu (apt, Flatpak, bureau, arrêt) |
+| `scripts/fetch-proot.sh` | Intègre PRoot, talloc et libandroid-shmem depuis le dépôt Termux (empreintes vérifiées) |
 
-## Feuille de route et critères de validation
+## Feuille de route
 
-| Version | Travail prévu | Critère de passage |
+| Version | Contenu | État |
 |---|---|---|
-| v0.1 | Diagnostic Android | Build et lint réussis ; lancement sur téléphone ARM64 |
-| v0.2 | PRoot et Ubuntu | Exécuter /bin/sh, uname -m, lire /etc/os-release ; redémarrer sans réinstallation |
-| v0.3 | X11 intégré | Afficher une application X11 et transmettre les entrées tactiles |
-| v0.4 | Mesa / OpenGL | Identifier le renderer, mesurer stabilité et performances ; GPU si compatible |
-| v0.5 | Bambu Studio | Démarrage local, ouverture de l'interface et import STL |
-| v0.6 | Tranchage | Trancher un modèle de référence P2S et comparer le résultat à la version desktop |
-| v0.7 | Réseau P2S | Détection ou connexion autorisée, transfert et validation contrôlée d'une impression |
-| v0.8 | Ergonomie | Gestes, clavier, orientation, gestion des fichiers et reprise après interruption |
-| v1.0 | Autonomie | Installation reproductible sur appareil propre, sans root ni application externe |
+| v0.1 | Diagnostic Android | ✅ |
+| v0.2 | PRoot + Ubuntu (installateur vérifié, test `uname`/`os-release`) | 🧪 code prêt, test appareil requis |
+| v0.3 | X11 intégré (Xvnc + noVNC dans une WebView, tactile) | 🧪 code prêt, test appareil requis |
+| v0.4 | Mesa / OpenGL (llvmpipe via Flatpak GL.default) | 🧪 code prêt, test appareil requis |
+| v0.5 | Bambu Studio : démarrage, import STL, export 3MF/G-code | 🧪 code prêt, test appareil requis |
+| v0.6 | Tranchage d'un modèle de référence P2S, comparaison avec la version desktop | À faire |
+| v0.7 | Envoi LAN natif vers la P2S (mode LAN / développeur, validation explicite avant impression) | À faire |
+| v0.8 | Ergonomie : clavier physique, gestes, reprise après interruption | À faire |
+| v0.9 | Accélération GPU si le SoC le permet (Turnip pour Adreno, VirGL) | À faire |
+| v1.0 | Installation reproductible sur appareil propre | À faire |
 
-### Priorité immédiate : v0.2
-
-1. Sélectionner une version PRoot et une distribution Ubuntu ARM64 maintenues ; documenter sources, licences et empreintes SHA-256.
-2. Compiler ou obtenir un binaire PRoot compatible Android/Bionic et tester son exécution depuis l'APK. Examiner les restrictions d'exécution Android, ptrace et SELinux sans contourner les protections du système.
-3. Concevoir un installateur rootfs dans le stockage privé : téléchargement vérifié, extraction sûre (chemins, liens symboliques, permissions), espace disque, progression, annulation et reprise.
-4. Implémenter un gestionnaire de processus avec stdout/stderr, codes de sortie, délais et arrêt propre.
-5. Tester les commandes Linux minimales, DNS et persistance ; conserver les journaux de diagnostic sans données sensibles.
-6. Tester sur le téléphone cible et documenter les erreurs avant de passer à X11.
-
-### Graphisme et slicer
-
-Commencer par un serveur X11 local et un rendu logiciel Mesa. Vérifier les exigences OpenGL de la version de Bambu Studio retenue. Évaluer ensuite les solutions GPU compatibles avec le pilote et le SoC (par exemple Turnip pour certains GPU Adreno ou VirGL si adapté). Ne pas présumer que l'accélération fonctionne sur tous les appareils.
-
-Le paquet ARM64 de Bambu Studio devra être reproductible et compatible avec le rootfs. Flatpak a des dépendances de sandbox susceptibles de ne pas fonctionner sous PRoot ; évaluer une distribution alternative ou une compilation native Linux ARM64.
-
-### Communication imprimante
-
-Le plug-in x86-64 ne peut pas être chargé directement dans un processus ARM64. Rechercher une version ARM64 autorisée ou une interface réseau documentée et compatible avec le firmware P2S. Prévoir un mode export local indépendant du réseau. Ne jamais désactiver les protections de l'imprimante ; ne lancer une impression qu'après validation explicite de l'utilisateur.
-
-## Méthode de validation
-
-Pour chaque étape, consigner version des dépendances, appareil/SoC, version Android, commandes, résultat attendu, résultat réel et journaux. Distinguer code publié, compilation réussie et test matériel réussi. Mesurer temps de démarrage, RAM, stockage, durée de tranchage et stabilité. Aucun jalon ne doit être considéré comme validé sur la seule présence de fichiers.
+Pour chaque test, consigner l'appareil et son SoC, la version d'Android, l'étape, le résultat attendu, le résultat réel, ainsi que le journal copié depuis l'app. Un jalon n'est validé qu'après un test réussi sur un vrai appareil.
 
 ## Sécurité, licences et contributions
 
-Le dépôt est public : ne jamais y publier de clés API, jetons, codes LAN, numéros de série ni journaux non anonymisés. Vérifier les téléchargements et limiter les interfaces réseau au strict nécessaire. Les licences de Bambu Studio, PRoot, Ubuntu, Mesa et des composants réseau doivent être examinées avant redistribution ; aucune licence globale du projet n'est encore arrêtée. Ne pas redistribuer de plug-in propriétaire sans autorisation.
-
-Les choix techniques et versions futures sont provisoires et peuvent évoluer selon les résultats des tests. Les rapports de bugs peuvent être déposés dans [Issues](https://github.com/aristote94/Bambu-Studio-Android/issues).
+- Ne jamais publier de clés, jetons, codes LAN, numéros de série ni journaux non anonymisés.
+- Les binaires tiers (PRoot, talloc, libandroid-shmem) ne sont pas versionnés : ils sont téléchargés et vérifiés au moment du build. Voir [THIRD_PARTY.md](THIRD_PARTY.md).
+- Bambu Studio (AGPL-3.0), Ubuntu et les runtimes Flatpak sont téléchargés depuis leurs sources officielles directement sur l'appareil ; l'APK ne les redistribue pas.
+- Aucun plug-in propriétaire n'est redistribué.
+- Aucune licence globale n'est encore choisie pour le code de ce dépôt.
