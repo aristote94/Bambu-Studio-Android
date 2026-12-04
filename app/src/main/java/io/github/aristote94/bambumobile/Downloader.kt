@@ -9,7 +9,7 @@ import java.security.MessageDigest
 
 /** Téléchargements HTTPS avec vérification SHA-256. */
 object Downloader {
-    private const val USER_AGENT = "BambuStudioAndroid/0.5"
+    private const val USER_AGENT = "BambuStudioAndroid/0.2.1"
 
     fun fetchText(url: String): String {
         val conn = open(url)

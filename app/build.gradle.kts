@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.aristote94.bambumobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5.2-alpha"
+        versionCode = 8
+        versionName = "0.2.1"
         // PRoot et Ubuntu ne sont fournis que pour ARM64.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -60,6 +60,6 @@ android {
     }
 }
 
-// Aucune dépendance externe : framework Android + bibliothèque standard Kotlin uniquement.
 dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

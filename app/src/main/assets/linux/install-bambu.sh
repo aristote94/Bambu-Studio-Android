@@ -7,6 +7,12 @@ APP_ID=com.bambulab.BambuStudio
 mkdir -p /root/.cache/bsa-empty-triggers
 export FLATPAK_TRIGGERSDIR=/root/.cache/bsa-empty-triggers
 
+if [ "${1:-}" = --update ]; then
+    flatpak --user update -y --noninteractive
+    /opt/bambu-android/bambu-paths.sh
+    exit 0
+fi
+
 flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # fsync désactivé : beaucoup plus rapide sur la mémoire flash, sans risque pour un cache retéléchargeable.

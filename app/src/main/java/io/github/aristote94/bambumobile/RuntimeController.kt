@@ -10,6 +10,7 @@ import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Orchestration du runtime : installation (Ubuntu → bureau VNC → Bambu Studio), lancement, arrêt.
@@ -38,7 +39,11 @@ object RuntimeController {
     const val STEP_BAMBU = "bambu"
     const val NOVNC_PORT = 6080
     private const val REQUIRED_FREE_BYTES = 4L * 1024 * 1024 * 1024
-    private val SCRIPTS = listOf("setup-desktop.sh", "install-bambu.sh", "bambu-paths.sh", "start-desktop.sh", "stop-all.sh")
+    private const val BAMBU_START_TIMEOUT_MS = 120_000L
+    private val SCRIPTS = listOf(
+        "setup-desktop.sh", "install-bambu.sh", "bambu-paths.sh", "start-desktop.sh", "stop-all.sh",
+        "start-bambu.sh", "bambu-window.sh", "bambu-fonts.conf",
+    )
 
     private lateinit var appContext: Context
     lateinit var paths: RuntimePaths; private set
@@ -54,6 +59,7 @@ object RuntimeController {
     @Volatile private var blocking: Process? = null
     @Volatile private var desktop: Process? = null
     @Volatile private var bambu: Process? = null
+    @Volatile private var readyBambu: Process? = null
     @Volatile private var vncPassword: String? = null
 
     @Synchronized
@@ -76,7 +82,7 @@ object RuntimeController {
         bambuInstalled = isDone(STEP_BAMBU),
         task = task,
         desktopRunning = desktop?.isAlive == true,
-        bambuRunning = bambu?.isAlive == true,
+        bambuRunning = readyBambu?.isAlive == true && desktop?.isAlive == true,
         lastError = lastError,
     )
 
@@ -125,10 +131,10 @@ object RuntimeController {
         }
         proot.prepareHost()
 
-        if (!isDone(STEP_ROOTFS) || !File(paths.rootfs, "etc/os-release").isFile) {
+        if (!FileOps.exists(File(paths.rootfs, "etc/os-release"))) {
             RootfsInstaller(paths).install { cancelRequested }
-            markDone(STEP_ROOTFS)
         } else {
+            RuntimeLog.add("Réutilisation du rootfs Ubuntu existant.")
             RootfsInstaller(paths).configure()
         }
         installScripts()
@@ -137,6 +143,7 @@ object RuntimeController {
         RuntimeLog.add("Test du runtime Linux (uname, os-release)…")
         val smoke = runUbuntu("uname -m && . /etc/os-release && echo \"\$PRETTY_NAME\" && echo PROOT_OK", "[test]")
         if (smoke != 0) throw IOException("Le test PRoot a échoué (code $smoke). Essayez « Désactiver seccomp » dans les réglages.")
+        if (!isDone(STEP_ROOTFS)) markDone(STEP_ROOTFS)
         checkCancelled()
 
         if (!isDone(STEP_DESKTOP)) {
@@ -162,7 +169,7 @@ object RuntimeController {
         requireInstalled(STEP_BAMBU)
         proot.prepareHost()
         installScripts()
-        val code = runUbuntu("flatpak --user update -y --noninteractive && /opt/bambu-android/bambu-paths.sh", "[flatpak]")
+        val code = runUbuntu("/opt/bambu-android/install-bambu.sh --update", "[flatpak]")
         if (code != 0) throw IOException("Mise à jour échouée (code $code)")
     }
 
@@ -192,12 +199,20 @@ object RuntimeController {
         RootfsInstaller(paths).configure()
         installScripts()
 
-        if (bambu?.isAlive == true && desktop?.isAlive == true) {
+        ensureDesktop()
+        val x11 = desktop ?: throw IOException("Serveur X11 indisponible")
+        checkCancelled()
+
+        val existing = readyBambu
+        if (existing?.isAlive == true) {
+            if (probeBambuWindow() == null) {
+                throw IOException("Fenêtre Bambu Studio masquée ou absente. Consultez le bureau graphique.")
+            }
+            checkCancelled()
+            if (!existing.isAlive || !x11.isAlive) throw IOException("La session graphique s'est arrêtée")
             displayUrl()?.let { notifyDisplay(it) }
             return
         }
-        ensureDesktop()
-        checkCancelled()
 
         val code = runUbuntu("/opt/bambu-android/bambu-paths.sh", "[paths]")
         if (code != 0) throw IOException("Impossible de localiser Bambu Studio (code $code)")
@@ -208,14 +223,49 @@ object RuntimeController {
         RuntimeLog.add("Démarrage de Bambu Studio (rendu logiciel llvmpipe)…")
         val process = proot.bambu(install).start()
         bambu = process
-        pipe(process, "[bambu]")
-        watch(process, "Bambu Studio", reportFailure = true)
-        notifyState()
-        displayUrl()?.let { notifyDisplay(it) }
+        val sandboxFailure = AtomicReference<String>()
+        val reader = pipe(process, "[bambu]") { line ->
+            val lower = line.lowercase()
+            if ("bwrap:" in lower || "bubblewrap" in lower && ("failed" in lower || "error" in lower)) {
+                sandboxFailure.set("Échec Bubblewrap. Mettez à jour Bambu Studio et son runtime GNOME (Glycin 2.2+).")
+            }
+        }
+        try {
+            RuntimeLog.add("[x11] Attente d'une fenêtre Bambu Studio (120 s maximum)…")
+            val window = BambuStartup.awaitWindow(process, x11, BAMBU_START_TIMEOUT_MS, ::checkCancelled, ::probeBambuWindow)
+            readyBambu = process
+            watch(process, "Bambu Studio", sandboxFailure)
+            RuntimeLog.add("[x11] $window")
+            notifyState()
+            displayUrl()?.let { notifyDisplay(it) }
+        } catch (e: Exception) {
+            if (bambu === process) bambu = null
+            if (readyBambu === process) readyBambu = null
+            terminate(process)
+            reader.join(1_000)
+            checkCancelled()
+            if (e is IOException) {
+                val detail = sandboxFailure.get() ?: "Consultez les lignes [bambu] et [x11] du journal."
+                throw IOException("${e.message}. $detail", e)
+            }
+            throw e
+        }
+    }
+
+    private fun probeBambuWindow(): String? {
+        var window: String? = null
+        return when (val code = runUbuntu("/opt/bambu-android/bambu-window.sh", "[x11]", timeoutSeconds = 5) { line ->
+            if (line.startsWith("Fenêtre Bambu Studio visible")) window = line
+        }) {
+            0 -> window ?: throw IOException("Réponse inattendue de la sonde X11")
+            1 -> null
+            else -> throw IOException("Interrogation X11 impossible (code $code)")
+        }
     }
 
     private fun ensureDesktop() {
         if (desktop?.isAlive == true && isDisplayUp()) return
+        readyBambu = null
         desktop?.destroy()
         runUbuntu("/opt/bambu-android/stop-all.sh", "[stop]")
 
@@ -247,6 +297,7 @@ object RuntimeController {
     /** Arrête Bambu Studio, le serveur graphique et la tâche en cours. Appelable depuis n'importe quel thread. */
     fun stopAll() {
         cancelRequested = true
+        readyBambu = null
         RuntimeLog.add("Arrêt demandé…")
         listOfNotNull(bambu, desktop, blocking).forEach { it.destroy() }
         for (p in listOfNotNull(bambu, desktop, blocking)) {
@@ -270,22 +321,44 @@ object RuntimeController {
 
     // ---------------------------------------------------------------- Outils
 
-    private fun runUbuntu(command: String, prefix: String, env: Map<String, String> = emptyMap()): Int {
-        val process = proot.ubuntu(command, env).start()
+    private fun runUbuntu(
+        command: String,
+        prefix: String,
+        timeoutSeconds: Long? = null,
+        onLine: (String) -> Unit = {},
+    ): Int {
+        val process = proot.ubuntu(command).start()
         blocking = process
-        val reader = pipe(process, prefix)
-        val code = process.waitFor()
-        reader.join(2000)
-        blocking = null
-        if (cancelRequested) throw InterruptedException()
-        return code
+        val reader = pipe(process, prefix, onLine)
+        try {
+            if (timeoutSeconds != null && !process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                terminate(process)
+                checkCancelled()
+                throw IOException("Délai dépassé lors de l'interrogation X11")
+            }
+            val code = process.waitFor()
+            reader.join(2_000)
+            checkCancelled()
+            return code
+        } finally {
+            blocking = null
+        }
     }
 
-    private fun pipe(process: Process, prefix: String): Thread {
+    private fun terminate(process: Process) {
+        if (!process.isAlive) return
+        process.destroy()
+        if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroyForcibly()
+    }
+
+    private fun pipe(process: Process, prefix: String, onLine: (String) -> Unit = {}): Thread {
         val t = Thread({
             try {
                 process.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { RuntimeLog.add("$prefix $it") }
+                    lines.forEach {
+                        onLine(it)
+                        RuntimeLog.add("$prefix $it")
+                    }
                 }
             } catch (_: IOException) {
             }
@@ -295,14 +368,18 @@ object RuntimeController {
         return t
     }
 
-    private fun watch(process: Process, label: String, reportFailure: Boolean = false) {
-        val started = System.currentTimeMillis()
+    private fun watch(process: Process, label: String, sandboxFailure: AtomicReference<String>? = null) {
+        val started = System.nanoTime()
         val t = Thread({
             val code = try { process.waitFor() } catch (e: InterruptedException) { -1 }
             RuntimeLog.add("$label arrêté (code $code)")
-            if (reportFailure && code != 0 && !cancelRequested) {
-                val seconds = (System.currentTimeMillis() - started) / 1000
-                lastError = "$label s'est arrêté après $seconds s (code $code) — voir le journal [bambu]"
+            if (sandboxFailure != null && process === readyBambu && !cancelRequested) {
+                if (code != 0) {
+                    val seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)
+                    val detail = sandboxFailure.get() ?: "Consultez le journal [bambu]."
+                    lastError = "$label s'est arrêté après $seconds s d'affichage (code $code). $detail"
+                    RuntimeLog.add("✖ $lastError")
+                }
             }
             notifyState()
         }, "bsa-watch")

@@ -8,6 +8,7 @@ import java.security.SecureRandom
 class RootfsInstaller(private val paths: RuntimePaths) {
 
     fun install(isCancelled: () -> Boolean) {
+        if (FileOps.exists(paths.rootfs)) throw IOException("Rootfs Ubuntu existant incomplet. Les fichiers ont été conservés.")
         RuntimeLog.add("Recherche de la dernière Ubuntu Base 24.04 ARM64…")
         val sums = Downloader.fetchText(BASE_URL + "SHA256SUMS")
         val (sha, name) = pickArchive(sums)
@@ -34,7 +35,6 @@ class RootfsInstaller(private val paths: RuntimePaths) {
         if (!File(paths.rootfsPartial, "etc/os-release").let { FileOps.exists(it) }) {
             throw IOException("Rootfs incomplet : etc/os-release absent")
         }
-        FileOps.deleteTree(paths.rootfs)
         if (!paths.rootfsPartial.renameTo(paths.rootfs)) throw IOException("Impossible d'activer le rootfs")
         configure()
         archive.delete()

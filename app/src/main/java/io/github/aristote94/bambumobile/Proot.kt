@@ -46,8 +46,8 @@ class Proot(private val paths: RuntimePaths, private val settings: Settings) {
     }
 
     /**
-     * Lance Bambu Studio (Flatpak ARM64) sans bubblewrap : PRoot reproduit le bac à sable Flatpak
-     * en montant le runtime GNOME sur /usr, l'application sur /app et le pilote Mesa (GL.default).
+     * Lance Bambu Studio (Flatpak ARM64) dans une arborescence PRoot avec le runtime GNOME,
+     * l'application et le pilote Mesa (GL.default).
      */
     fun bambu(install: BambuInstall, extraEnv: Map<String, String> = emptyMap()): ProcessBuilder {
         val skeleton = prepareBambuSkeleton(install)
@@ -66,6 +66,11 @@ class Proot(private val paths: RuntimePaths, private val settings: Settings) {
         }
         val certs = File(ubuntuEtc, "ssl/certs/ca-certificates.crt")
         if (certs.exists()) args += listOf("-b", "${certs.path}:/etc/ssl/certs/ca-certificates.crt")
+        val ubuntuFonts = File(paths.rootfs, "usr/share/fonts")
+        if (ubuntuFonts.isDirectory) args += listOf("-b", "${ubuntuFonts.path}:/run/bsa-fonts")
+        for (name in listOf("start-bambu.sh", "bambu-fonts.conf")) {
+            args += listOf("-b", "${File(paths.scriptsDir, name).path}:/opt/bambu-android/$name")
+        }
 
         args += listOf("-w", "/root", "/usr/bin/env", "-i")
         val gl = "$glDir/lib"
@@ -85,6 +90,9 @@ class Proot(private val paths: RuntimePaths, private val settings: Settings) {
                 "NO_AT_BRIDGE" to "1",
                 "GSETTINGS_BACKEND" to "memory",
                 "GIO_USE_VFS" to "local",
+                // Glycin 2.2+ reconnaît cette valeur exacte en mode Auto, y compris via GdkPixbuf.
+                "GLYCIN_DISABLE_SANDBOX" to "i-know-the-risks",
+                "FONTCONFIG_FILE" to "/opt/bambu-android/bambu-fonts.conf",
                 "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" to "1",
                 "WEBKIT_DISABLE_COMPOSITING_MODE" to "1",
                 "SSL_CERT_FILE" to "/etc/ssl/certs/ca-certificates.crt",
@@ -92,9 +100,7 @@ class Proot(private val paths: RuntimePaths, private val settings: Settings) {
                 "LC_ALL" to "C.UTF-8",
             ) + extraEnv
         )
-        args += listOf("/bin/sh", "-c",
-            "mkdir -p /tmp/runtime-root && chmod 700 /tmp/runtime-root; " +
-                "if [ -x /app/bin/entrypoint ]; then exec /app/bin/entrypoint; else exec /app/bin/bambu-studio; fi")
+        args += listOf("/bin/sh", "/opt/bambu-android/start-bambu.sh")
         return processBuilder(args)
     }
 
@@ -185,7 +191,8 @@ class Proot(private val paths: RuntimePaths, private val settings: Settings) {
     /** Racine minimale pour le bac à sable Bambu : liens bin/lib/sbin vers /usr comme le fait Flatpak. */
     private fun prepareBambuSkeleton(install: BambuInstall): File {
         val root = paths.bambuRoot
-        for (dir in listOf("usr", "app", "etc", "tmp", "root", "dev", "proc", "sys", "run", "var/tmp", "home", "mnt")) {
+        for (dir in listOf("usr", "app", "etc", "tmp", "root", "dev", "proc", "sys",
+            "run/bsa-fonts", "opt/bambu-android", "var/tmp", "home", "mnt")) {
             File(root, dir).mkdirs()
         }
         val runtimeFiles = File(install.runtime, "files")

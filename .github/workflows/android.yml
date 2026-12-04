@@ -27,19 +27,29 @@ jobs:
       - name: Intégrer PRoot (Termux, arm64)
         run: bash scripts/fetch-proot.sh
 
-      - name: Compiler l'APK et lancer lint
-        run: gradle :app:assembleDebug :app:lintDebug --stacktrace
+      - name: Tester Fontconfig et la détection X11
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils openbox fontconfig fonts-dejavu-core
+          xvfb-run -a bash tests/startup.sh
+
+      - name: Compiler l'APK, tester le démarrage et lancer lint
+        run: gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --stacktrace
 
       - name: Vérifier le contenu de l'APK
         run: |
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'lib/arm64-v8a/|assets/linux/'
+          entries=$(unzip -Z1 app/build/outputs/apk/debug/app-debug.apk)
+          grep -E 'lib/arm64-v8a/|assets/linux/' <<< "$entries"
           for f in libproot.so libproot-loader.so libtalloc.so libandroid-shmem.so; do
-            unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "lib/arm64-v8a/$f" || { echo "Manquant : $f"; exit 1; }
+            grep -Fxq "lib/arm64-v8a/$f" <<< "$entries" || { echo "Manquant : $f"; exit 1; }
+          done
+          for f in start-bambu.sh bambu-window.sh bambu-fonts.conf; do
+            grep -Fxq "assets/linux/$f" <<< "$entries" || { echo "Manquant : $f"; exit 1; }
           done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: bambu-studio-android-debug
+          name: bambu-studio-android-0.2.1-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - uses: actions/upload-artifact@v4
